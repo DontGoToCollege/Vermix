@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -11,7 +12,7 @@ public class DropItem
 {
     public string Name { get; init; } = "";
     public bool IsFile { get; init; }
-    public string Groups { get; init; } = "";
+    public string Group { get; init; } = "";
     public string Label => IsFile ? Name : Name + "  (folder)";
 }
 
@@ -72,16 +73,34 @@ public partial class MainWindow : Window
 
     void RefreshFiles()
     {
+        var entries = Directory.Exists(Sandbox.DropDir)
+            ? Directory.EnumerateFileSystemEntries(Sandbox.DropDir).Order(StringComparer.OrdinalIgnoreCase).ToList()
+            : new List<string>();
         var items = new List<DropItem>();
-        if (Directory.Exists(Sandbox.DropDir))
-            foreach (var p in Directory.EnumerateFileSystemEntries(Sandbox.DropDir).Order(StringComparer.OrdinalIgnoreCase))
-            {
-                var name = Path.GetFileName(p);
-                var groups = settings.Groups.Where(g => g.Steps.Any(st => st.File.Equals(name, StringComparison.OrdinalIgnoreCase))).Select(g => g.Enabled ? g.Name : g.Name + " (off)");
-                items.Add(new DropItem { Name = name, IsFile = File.Exists(p), Groups = string.Join(", ", groups) });
-            }
-        Files.ItemsSource = items;
+        // One row per file per group (a file can be in several), in group order; files in no group come last.
+        foreach (var g in settings.Groups)
+            foreach (var p in entries.Where(p => g.Steps.Any(st => st.File.Equals(Path.GetFileName(p), StringComparison.OrdinalIgnoreCase))))
+                items.Add(new DropItem { Name = Path.GetFileName(p), IsFile = File.Exists(p), Group = g.Enabled ? g.Name : g.Name + " (off)" });
+        foreach (var p in entries.Where(p => !items.Any(i => i.Name.Equals(Path.GetFileName(p), StringComparison.OrdinalIgnoreCase))))
+            items.Add(new DropItem { Name = Path.GetFileName(p), IsFile = File.Exists(p), Group = "Not in a group" });
+        var view = new ListCollectionView(items);
+        if (settings.Groups.Count > 0) view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(DropItem.Group)));
+        Files.ItemsSource = view;
         EmptyHint.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // Collapsed group headers, kept while Vermix is open.
+    readonly HashSet<string> collapsed = new();
+
+    void OnGroupLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Expander { DataContext: CollectionViewGroup g } x) x.IsExpanded = !collapsed.Contains(g.Name.ToString()!);
+    }
+
+    void OnGroupToggled(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Expander { DataContext: CollectionViewGroup g } x) return;
+        if (x.IsExpanded) collapsed.Remove(g.Name.ToString()!); else collapsed.Add(g.Name.ToString()!);
     }
 
     void OnRunAtStart(object sender, RoutedEventArgs e)
@@ -216,14 +235,14 @@ public partial class MainWindow : Window
         Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
     }
 
-    void OnRemove(object sender, RoutedEventArgs e) => Remove(Files.SelectedItems.Cast<DropItem>().Select(i => i.Name).ToList());
+    void OnRemove(object sender, RoutedEventArgs e) => Remove(Files.SelectedItems.Cast<DropItem>().Select(i => i.Name).Distinct().ToList());
 
     void OnClear(object sender, RoutedEventArgs e)
     {
         if (Files.Items.Count == 0) return;
         if (MessageBox.Show(this, "Remove everything from the drop folder? Your original files aren't touched.", "Vermix",
                 MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
-            Remove(Files.Items.Cast<DropItem>().Select(i => i.Name).ToList());
+            Remove(Files.Items.Cast<DropItem>().Select(i => i.Name).Distinct().ToList());
     }
 
     void Remove(List<string> names)

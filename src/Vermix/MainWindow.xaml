@@ -42,12 +42,33 @@
                          SelectionMode="Extended" AutomationProperties.Name="Files in the drop folder">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="{Binding Label}"/>
-                                <TextBlock Text="{Binding Groups}" Foreground="#7FA8E8" Margin="10,0,0,0"/>
-                            </StackPanel>
+                            <TextBlock Text="{Binding Label}"/>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
+                    <ListBox.GroupStyle>
+                        <GroupStyle>
+                            <GroupStyle.ContainerStyle>
+                                <Style TargetType="GroupItem">
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="GroupItem">
+                                                <Expander IsExpanded="True" Foreground="#E6E6E6" Margin="0,0,0,6"
+                                                          Loaded="OnGroupLoaded" Expanded="OnGroupToggled" Collapsed="OnGroupToggled">
+                                                    <Expander.Header>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="#7FA8E8"/>
+                                                            <TextBlock Text="{Binding ItemCount, StringFormat=' ({0})'}" Foreground="#7A7A7A"/>
+                                                        </StackPanel>
+                                                    </Expander.Header>
+                                                    <ItemsPresenter Margin="22,2,0,0"/>
+                                                </Expander>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </GroupStyle.ContainerStyle>
+                        </GroupStyle>
+                    </ListBox.GroupStyle>
                 </ListBox>
                 <TextBlock x:Name="EmptyHint" Grid.Row="1" Text="Nothing here yet." Foreground="#6E6E6E" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
                 <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
