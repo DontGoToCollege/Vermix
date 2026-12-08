@@ -1,25 +1,36 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace Vermix;
 
+public class DropItem
+{
+    public string Name { get; init; } = "";
+    public bool IsFile { get; init; }
+    public bool AutoRun { get; set; }
+    public string Label => IsFile ? Name : Name + "  (folder)";
+}
+
 public partial class MainWindow : Window
 {
     readonly Settings settings = Settings.Load();
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) };
-    DateTime launchedAt = DateTime.MinValue;
-    bool settingUp, copying;
+    readonly int[] memoryChoices = Sandbox.MemoryChoices();
+    bool settingUp, copying, syncing;
 
     public MainWindow()
     {
         InitializeComponent();
         Title = $"Vermix {Sandbox.Version}";
-        InternetBox.IsChecked = settings.Internet;
-        ClipboardBox.IsChecked = settings.Clipboard;
-        StandardUserBox.IsChecked = settings.StandardUser;
+        MemoryBox.ItemsSource = memoryChoices.Select(g => $"{g} GB").ToList();
+        PresetBox.ItemsSource = settings.Presets;
+        ShowOptions();
+        ContextMenuBox.IsChecked = settings.ContextMenu;
+        if (settings.ContextMenu) TrySetContextMenu(true); // keeps the menu pointing at this exe if it was moved
         if (Sandbox.Installed && settings.SetupPendingRestart) { settings.SetupPendingRestart = false; settings.Save(); }
         timer.Tick += (_, _) => RefreshState();
         timer.Start();
@@ -27,11 +38,20 @@ public partial class MainWindow : Window
         RefreshFiles();
     }
 
+    void ShowOptions()
+    {
+        syncing = true;
+        InternetBox.IsChecked = settings.Internet;
+        ClipboardBox.IsChecked = settings.Clipboard;
+        StandardUserBox.IsChecked = settings.StandardUser;
+        // The saved size, or the largest choice that fits this PC.
+        MemoryBox.SelectedIndex = Math.Max(0, Array.FindLastIndex(memoryChoices, g => g <= settings.MemoryGb));
+        syncing = false;
+    }
+
     void RefreshState()
     {
-        bool installed = Sandbox.Installed, running = installed && Sandbox.Running;
-        // The engine takes a few seconds to show its window; don't let a second click start another.
-        bool starting = !running && (DateTime.Now - launchedAt).TotalSeconds < 20;
+        bool installed = Sandbox.Installed, running = installed && Sandbox.Running, starting = installed && Sandbox.Starting;
         SetupPanel.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
         if (!installed && !settingUp)
         {
@@ -52,20 +72,88 @@ public partial class MainWindow : Window
 
     void RefreshFiles()
     {
-        Files.Items.Clear();
+        var items = new List<DropItem>();
         if (Directory.Exists(Sandbox.DropDir))
             foreach (var p in Directory.EnumerateFileSystemEntries(Sandbox.DropDir).Order(StringComparer.OrdinalIgnoreCase))
-                Files.Items.Add(Path.GetFileName(p));
-        EmptyHint.Visibility = Files.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            {
+                var name = Path.GetFileName(p);
+                bool isFile = File.Exists(p);
+                items.Add(new DropItem { Name = name, IsFile = isFile, AutoRun = isFile && settings.AutoRun.Contains(name, StringComparer.OrdinalIgnoreCase) });
+            }
+        Files.ItemsSource = items;
+        EmptyHint.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        // Forget ticks for files that are gone.
+        int before = settings.AutoRun.Count;
+        settings.AutoRun.RemoveAll(n => !items.Any(i => i.AutoRun && i.Name.Equals(n, StringComparison.OrdinalIgnoreCase)));
+        if (settings.AutoRun.Count != before) settings.Save();
+    }
+
+    void OnAutoRunChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox { DataContext: DropItem item } box) return;
+        item.AutoRun = box.IsChecked == true;
+        settings.AutoRun.RemoveAll(n => n.Equals(item.Name, StringComparison.OrdinalIgnoreCase));
+        if (item.AutoRun) settings.AutoRun.Add(item.Name);
+        settings.Save();
     }
 
     void OnOptionChanged(object sender, RoutedEventArgs e)
     {
-        if (!IsLoaded) return; // the constructor setting the boxes isn't a change
+        if (syncing || !IsLoaded) return; // setting the boxes from code isn't a change
         settings.Internet = InternetBox.IsChecked == true;
         settings.Clipboard = ClipboardBox.IsChecked == true;
         settings.StandardUser = StandardUserBox.IsChecked == true;
+        if (MemoryBox.SelectedIndex >= 0) settings.MemoryGb = memoryChoices[MemoryBox.SelectedIndex];
         settings.Save();
+    }
+
+    void OnPresetPicked(object sender, SelectionChangedEventArgs e)
+    {
+        if (PresetBox.SelectedItem is not Preset p) return;
+        settings.Apply(p);
+        settings.Save();
+        ShowOptions();
+    }
+
+    void OnSavePreset(object sender, RoutedEventArgs e)
+    {
+        var name = PresetBox.Text.Trim();
+        if (name == "") { MessageBox.Show(this, "Type a name for the preset in the Preset box first.", "Vermix"); return; }
+        settings.Presets.RemoveAll(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        var preset = settings.ToPreset(name);
+        settings.Presets.Add(preset);
+        settings.Save();
+        ReloadPresets(preset);
+    }
+
+    void OnDeletePreset(object sender, RoutedEventArgs e)
+    {
+        var name = PresetBox.Text.Trim();
+        if (settings.Presets.RemoveAll(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) == 0) return;
+        settings.Save();
+        ReloadPresets(null);
+    }
+
+    void ReloadPresets(Preset? select)
+    {
+        PresetBox.ItemsSource = null;
+        PresetBox.ItemsSource = settings.Presets;
+        PresetBox.SelectedItem = select;
+        if (select == null) PresetBox.Text = "";
+    }
+
+    void OnContextMenuChanged(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        settings.ContextMenu = ContextMenuBox.IsChecked == true;
+        settings.Save();
+        TrySetContextMenu(settings.ContextMenu);
+    }
+
+    void TrySetContextMenu(bool on)
+    {
+        try { Sandbox.SetContextMenu(on); }
+        catch (Exception ex) { MessageBox.Show(this, "Couldn't change the right-click menu: " + ex.Message, "Vermix", MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
 
     async void OnSetup(object sender, RoutedEventArgs e)
@@ -90,7 +178,7 @@ public partial class MainWindow : Window
 
     void OnLaunch(object sender, RoutedEventArgs e)
     {
-        try { Sandbox.Launch(settings); launchedAt = DateTime.Now; }
+        try { Sandbox.Launch(settings); }
         catch (Exception ex) { MessageBox.Show(this, "Couldn't start the sandbox: " + ex.Message, "Vermix", MessageBoxButton.OK, MessageBoxImage.Warning); }
         RefreshState();
     }
@@ -126,20 +214,23 @@ public partial class MainWindow : Window
             MessageBox.Show(this, "Some items couldn't be added:\n\n" + string.Join("\n", errors), "Vermix", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
-    void OnOpenFolder(object sender, RoutedEventArgs e)
+    void OnOpenFolder(object sender, RoutedEventArgs e) => OpenDir(Sandbox.DropDir);
+    void OnOpenTools(object sender, RoutedEventArgs e) => OpenDir(Sandbox.ToolsDir);
+
+    static void OpenDir(string dir)
     {
-        Directory.CreateDirectory(Sandbox.DropDir);
-        Process.Start(new ProcessStartInfo(Sandbox.DropDir) { UseShellExecute = true });
+        Directory.CreateDirectory(dir);
+        Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
     }
 
-    void OnRemove(object sender, RoutedEventArgs e) => Remove(Files.SelectedItems.Cast<string>().ToList());
+    void OnRemove(object sender, RoutedEventArgs e) => Remove(Files.SelectedItems.Cast<DropItem>().Select(i => i.Name).ToList());
 
     void OnClear(object sender, RoutedEventArgs e)
     {
         if (Files.Items.Count == 0) return;
         if (MessageBox.Show(this, "Remove everything from the drop folder? Your original files aren't touched.", "Vermix",
                 MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
-            Remove(Files.Items.Cast<string>().ToList());
+            Remove(Files.Items.Cast<DropItem>().Select(i => i.Name).ToList());
     }
 
     void Remove(List<string> names)

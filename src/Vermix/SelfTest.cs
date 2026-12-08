@@ -15,19 +15,32 @@ static class SelfTest
 
         try
         {
-            var safe = XElement.Parse(Sandbox.BuildConfig(new Settings(), @"C:\drop", null));
+            var none = Array.Empty<string>();
+            var safe = XElement.Parse(Sandbox.BuildConfig(new Settings(), @"C:\drop", @"C:\tools", none, null));
             Check(safe.Element("Networking")?.Value == "Disable", "internet is off by default");
             Check(safe.Element("ClipboardRedirection")?.Value == "Default", "clipboard is on by default");
-            Check(safe.Descendants("ReadOnly").Single().Value == "true", "drop folder is read-only");
-            Check(safe.Descendants("HostFolder").Single().Value == @"C:\drop", "drop folder is mapped");
-            Check(safe.Element("LogonCommand") == null, "admin mode has no logon command");
+            Check(safe.Element("MemoryInMB")?.Value == "4096", "memory defaults to 4 GB");
+            Check(safe.Descendants("ReadOnly").All(r => r.Value == "true") && safe.Descendants("ReadOnly").Count() == 2, "drop and tools folders are read-only");
+            Check(safe.Descendants("HostFolder").Select(h => h.Value).SequenceEqual(new[] { @"C:\drop", @"C:\tools" }), "drop and tools folders are mapped");
+            Check(safe.Element("LogonCommand") == null, "nothing to do means no logon command");
 
-            var user = XElement.Parse(Sandbox.BuildConfig(new Settings { Internet = true, Clipboard = false, StandardUser = true }, @"C:\drop", "PW123a!"));
+            static string Script(XElement cfg) => Encoding.Unicode.GetString(Convert.FromBase64String((cfg.Element("LogonCommand")?.Element("Command")?.Value ?? "x").Split(' ').Last()));
+            var user = XElement.Parse(Sandbox.BuildConfig(new Settings { Internet = true, Clipboard = false, StandardUser = true, MemoryGb = 8 }, @"C:\drop", @"C:\tools", new[] { "setup.exe" }, "PW123a!"));
             Check(user.Element("Networking")?.Value == "Default", "internet can be turned on");
             Check(user.Element("ClipboardRedirection")?.Value == "Disable", "clipboard can be turned off");
-            var cmd = user.Element("LogonCommand")?.Element("Command")?.Value ?? "";
-            var script = Encoding.Unicode.GetString(Convert.FromBase64String(cmd.Split(' ').Last()));
+            Check(user.Element("MemoryInMB")?.Value == "8192", "memory can be changed");
+            var script = Script(user);
             Check(script.Contains("'PW123a!'") && script.Contains("net user Tester"), "standard-user script carries the password");
+            Check(script.Contains("'setup.exe'") && script.Contains("start \"\"") && script.Contains("@cred"), "auto-run runs as Tester in standard-user mode");
+
+            var admin = Script(XElement.Parse(Sandbox.BuildConfig(new Settings(), @"C:\drop", @"C:\tools", new[] { "it's.ps1", "a.msi" }, null)));
+            Check(!admin.Contains("Tester") && admin.Contains("'it''s.ps1'") && admin.Contains("powershell.exe") && admin.Contains("'a.msi'"), "auto-run works in admin mode with quotes escaped");
+            // The script must be valid PowerShell; parse it without running it.
+            Check(ParseErrors(script) == 0 && ParseErrors(admin) == 0, "logon scripts are valid PowerShell");
+
+            var s = new Settings();
+            s.Apply(s.Presets.First(p => p.Name == "Malware test"));
+            Check(!s.Internet && !s.Clipboard, "Malware test preset turns off internet and clipboard");
 
             var tmp = Path.Combine(Path.GetTempPath(), "vermix-selftest-" + Guid.NewGuid().ToString("N"));
             var drop = Path.Combine(tmp, "drop");
@@ -44,6 +57,20 @@ static class SelfTest
 
         File.WriteAllText(Path.Combine(Path.GetTempPath(), "vermix-selftest.log"), log.ToString());
         return failures == 0 ? 0 : 1;
+    }
+
+    // Asks Windows PowerShell's parser (no execution) how many syntax errors the script has.
+    static int ParseErrors(string script)
+    {
+        var file = Path.Combine(Path.GetTempPath(), "vermix-parse.ps1");
+        File.WriteAllText(file, script);
+        var psi = new System.Diagnostics.ProcessStartInfo("powershell.exe",
+            $"-NoProfile -Command \"$e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile('{file}',[ref]$null,[ref]$e); exit $e.Count\"")
+        { CreateNoWindow = true, UseShellExecute = false };
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        p.WaitForExit();
+        File.Delete(file);
+        return p.ExitCode;
     }
 
     public static void Snapshot(System.Windows.FrameworkElement w, string png)

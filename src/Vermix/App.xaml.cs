@@ -8,6 +8,15 @@ public partial class App : Application
     {
         base.OnStartup(e);
         if (e.Args.Contains("--selftest")) { Shutdown(SelfTest.Run()); return; }
+        if (e.Args.Length == 2 && e.Args[0] == "--open")
+        {
+            string? message;
+            try { message = Sandbox.OpenFile(e.Args[1]); }
+            catch (Exception ex) { message = "Couldn't start the sandbox: " + ex.Message; }
+            if (message != null) MessageBox.Show(message, "Vermix", MessageBoxButton.OK, MessageBoxImage.Information);
+            Shutdown(0);
+            return;
+        }
         var w = new MainWindow();
         // --smoke <png>: opens off-screen without taking focus, renders itself to a picture and exits.
         if (e.Args.Length == 2 && e.Args[0] == "--smoke")

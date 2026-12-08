@@ -28,7 +28,13 @@ It needs Windows 10 or 11 **Pro, Enterprise or Education**, with virtualization 
 - **Shared clipboard:** copy files or text on your PC (Ctrl+C) and paste them inside the sandbox (Ctrl+V).
 - **Open a standard user:** the sandbox normally runs as an admin. With this on, it also opens a command prompt as a standard user called *Tester*, so you can see how a program behaves without admin rights. Start programs from that window to run them as Tester.
 
-Options apply the next time you start the sandbox. Only one sandbox can run at a time.
+- **Memory:** how much RAM the sandbox gets (4 GB unless you change it).
+- **Presets:** saved setups you pick with one click. Vermix comes with *Malware test* (no internet, no clipboard) and *Install test* (internet on). To make your own, set the options, type a name in the Preset box and click **Save**.
+- **Run at start:** tick a file in the drop list and it runs by itself as soon as the sandbox starts, for example an installer or a script.
+- **Tools folder:** put portable tools you always want (say, a process monitor) in this folder. They're in every sandbox, in the **Vermix Tools** folder on its desktop.
+- **Right-click menu:** turn on *Add 'Open in Vermix'*, then right-click any file in Explorer and choose **Open in Vermix**. A fresh sandbox starts and opens that file. (On Windows 11, it's under *Show more options*.)
+
+Options apply the next time you start the sandbox. Only one sandbox can run at a time; that's a limit of Windows' sandbox engine.
 
 ## License
 

@@ -1,9 +1,9 @@
 <Window x:Class="Vermix.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Vermix" Width="540" Height="600" MinWidth="460" MinHeight="520"
+        Title="Vermix" Width="560" Height="720" MinWidth="500" MinHeight="640"
         WindowStartupLocation="CenterScreen" Background="#1E1F22" Foreground="#E6E6E6"
-        FontFamily="Segoe UI" FontSize="13">
+        FontFamily="Segoe UI" FontSize="13" Icon="app.ico">
     <Window.Resources>
         <Style TargetType="Button">
             <Setter Property="Foreground" Value="#E6E6E6"/>
@@ -63,10 +63,22 @@
                 </Grid.RowDefinitions>
                 <StackPanel Grid.Row="0" HorizontalAlignment="Center" Margin="0,4,0,8">
                     <TextBlock Text="Drop files here" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                    <TextBlock Text="They appear in the Vermix Drop folder on the sandbox desktop (read-only)." Foreground="#A8A8A8" TextWrapping="Wrap" TextAlignment="Center"/>
+                    <TextBlock Text="They appear in the Vermix Drop folder on the sandbox desktop (read-only). Tick a file to run it as soon as the sandbox starts."
+                               Foreground="#A8A8A8" TextWrapping="Wrap" TextAlignment="Center"/>
                 </StackPanel>
                 <ListBox x:Name="Files" Grid.Row="1" Background="Transparent" Foreground="#E6E6E6" BorderThickness="0"
-                         SelectionMode="Extended" AutomationProperties.Name="Files in the drop folder"/>
+                         SelectionMode="Extended" AutomationProperties.Name="Files in the drop folder">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel>
+                                <CheckBox IsChecked="{Binding AutoRun}" IsEnabled="{Binding IsFile}" Margin="0,0,8,0" VerticalAlignment="Center"
+                                          ToolTip="Run when the sandbox starts" AutomationProperties.Name="{Binding Name, StringFormat='Run {0} when the sandbox starts'}"
+                                          Checked="OnAutoRunChanged" Unchecked="OnAutoRunChanged"/>
+                                <TextBlock Text="{Binding Label}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
                 <TextBlock x:Name="EmptyHint" Grid.Row="1" Text="Nothing here yet." Foreground="#6E6E6E" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
                 <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
                     <Button Content="Add files..." Click="OnAddFiles"/>
@@ -78,9 +90,23 @@
         </Border>
 
         <StackPanel Grid.Row="3" Margin="0,0,0,14">
+            <DockPanel Margin="0,0,0,10">
+                <TextBlock Text="Preset" VerticalAlignment="Center" Width="60"/>
+                <Button DockPanel.Dock="Right" Content="Delete" Click="OnDeletePreset"/>
+                <Button DockPanel.Dock="Right" Content="Save" Click="OnSavePreset" ToolTip="Save the options below under this name"/>
+                <ComboBox x:Name="PresetBox" IsEditable="True" SelectionChanged="OnPresetPicked" DisplayMemberPath="Name"
+                          AutomationProperties.Name="Preset name" ToolTip="Pick a preset, or type a new name and click Save"/>
+            </DockPanel>
             <CheckBox x:Name="InternetBox" Content="Internet access (off keeps anything you test away from your network)" Checked="OnOptionChanged" Unchecked="OnOptionChanged"/>
             <CheckBox x:Name="ClipboardBox" Content="Shared clipboard (copy and paste files and text in)" Checked="OnOptionChanged" Unchecked="OnOptionChanged"/>
             <CheckBox x:Name="StandardUserBox" Content="Open a standard user (no admin rights) when it starts" Checked="OnOptionChanged" Unchecked="OnOptionChanged"/>
+            <DockPanel Margin="0,2,0,8">
+                <TextBlock Text="Memory" VerticalAlignment="Center" Width="60"/>
+                <ComboBox x:Name="MemoryBox" Width="90" HorizontalAlignment="Left" SelectionChanged="OnOptionChanged" AutomationProperties.Name="Sandbox memory"/>
+                <Button Content="Tools folder" DockPanel.Dock="Right" HorizontalAlignment="Right" Click="OnOpenTools"
+                        ToolTip="Portable tools you put here are in every sandbox, in the Vermix Tools folder (read-only)"/>
+            </DockPanel>
+            <CheckBox x:Name="ContextMenuBox" Content="Add 'Open in Vermix' to the right-click menu of files" Checked="OnContextMenuChanged" Unchecked="OnContextMenuChanged"/>
             <TextBlock Text="Changes apply the next time you start the sandbox." Foreground="#7A7A7A" FontSize="12"/>
         </StackPanel>
 
