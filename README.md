@@ -30,7 +30,12 @@ It needs Windows 10 or 11 **Pro, Enterprise or Education**, with virtualization 
 
 - **Memory:** how much RAM the sandbox gets (4 GB unless you change it).
 - **Presets:** saved setups you pick with one click. Vermix comes with *Malware test* (no internet, no clipboard) and *Install test* (internet on). To make your own, set the options, type a name in the Preset box and click **Save**.
-- **Run at start:** tick a file in the drop list and it runs by itself as soon as the sandbox starts, for example an installer or a script.
+- **Run at start:** click **Run at start...** to open dropped files automatically when the sandbox starts, in the order you choose. Make a group (say, *browser url check*), add files to it, and pick when each one starts:
+  - **Starts right away:** everything set like this starts together.
+  - **After *setup.exe* closes:** waits until that program has finished.
+  - **After *setup.exe* and everything it starts close:** for installers that hand off to a second installer and quit early. Vermix waits until all of it is done.
+
+  Tick a group to use it, untick it to keep it for later. Groups remember their files even after you clear the drop folder; drop the same files in again and they work again. Inside the sandbox, `C:\Users\Public\Vermix start-up log.txt` shows what started and finished. Only programs, installers and scripts (.exe, .msi, .ps1, .bat, .cmd) can be waited for.
 - **Tools folder:** put portable tools you always want (say, a process monitor) in this folder. They're in every sandbox, in the **Vermix Tools** folder on its desktop.
 - **Right-click menu:** turn on *Add 'Open in Vermix'*, then right-click any file in Explorer and choose **Open in Vermix**. A fresh sandbox starts and opens that file. (On Windows 11, it's under *Show more options*.)
 

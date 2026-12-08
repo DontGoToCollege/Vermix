@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
@@ -18,6 +18,25 @@ public class Preset
     public int MemoryGb { get; set; } = 4;
 }
 
+public class RunStep
+{
+    public string File { get; set; } = "";
+    // Another file in the same group this one waits for; null starts it right away.
+    public string? After { get; set; }
+    // Wait for that file's process and everything it starts (installers that hand off to another installer).
+    public bool AfterTree { get; set; }
+}
+
+public class RunGroup
+{
+    public string Name { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    public List<RunStep> Steps { get; set; } = new();
+}
+
+/// <summary>One step as the sandbox script sees it: After is the index of the step it waits for, or -1.</summary>
+public record PlannedStep(string File, int After, bool Tree);
+
 public class Settings
 {
     public bool Internet { get; set; }
@@ -26,7 +45,8 @@ public class Settings
     public int MemoryGb { get; set; } = 4;
     public bool SetupPendingRestart { get; set; }
     public bool ContextMenu { get; set; }
-    // Names of files in the drop folder that run by themselves when the sandbox starts.
+    public List<RunGroup> Groups { get; set; } = new();
+    // 1.1.0's ticked files; moved into a group on load.
     public List<string> AutoRun { get; set; } = new();
     public List<Preset> Presets { get; set; } = new()
     {
@@ -41,8 +61,15 @@ public class Settings
 
     public static Settings Load()
     {
-        try { return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new(); }
+        Settings s;
+        try { s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new(); }
         catch { return new(); }
+        if (s.AutoRun.Count > 0)
+        {
+            s.Groups.Add(new RunGroup { Name = "Run at start", Steps = s.AutoRun.Select(n => new RunStep { File = n }).ToList() });
+            s.AutoRun.Clear();
+        }
+        return s;
     }
 
     public void Save()
@@ -94,17 +121,38 @@ public static class Sandbox
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) { return "Setup was cancelled."; }
     }
 
-    /// <param name="extraAutoRun">Files to run this time only (from right-click Open in Vermix).</param>
-    public static void Launch(Settings s, IEnumerable<string>? extraAutoRun = null)
+    /// <param name="openFile">A file to open this time only (from right-click Open in Vermix).</param>
+    public static void Launch(Settings s, string? openFile = null)
     {
         Directory.CreateDirectory(DropDir);
         Directory.CreateDirectory(ToolsDir);
-        // Only files still in the drop folder; a removed file would make the start-up script fail.
-        var autoRun = s.AutoRun.Concat(extraAutoRun ?? Enumerable.Empty<string>())
-            .Distinct(StringComparer.OrdinalIgnoreCase).Where(n => File.Exists(Path.Combine(DropDir, n)));
-        File.WriteAllText(ConfigPath, BuildConfig(s, DropDir, ToolsDir, autoRun, s.StandardUser ? NewPassword() : null));
+        var steps = Plan(s.Groups, n => File.Exists(Path.Combine(DropDir, n)));
+        if (openFile != null) steps.Add(new PlannedStep(openFile, -1, false));
+        File.WriteAllText(ConfigPath, BuildConfig(s, DropDir, ToolsDir, steps, s.StandardUser ? NewPassword() : null));
         Process.Start(new ProcessStartInfo(ConfigPath) { UseShellExecute = true });
     }
+
+    /// <summary>Flattens the switched-on groups into one list. Files no longer in the drop folder are left out,
+    /// and anything waiting for one of them starts right away instead.</summary>
+    public static List<PlannedStep> Plan(IEnumerable<RunGroup> groups, Func<string, bool> exists)
+    {
+        var plan = new List<PlannedStep>();
+        foreach (var g in groups.Where(g => g.Enabled))
+        {
+            var steps = g.Steps.Where(st => exists(st.File)).ToList();
+            int first = plan.Count;
+            foreach (var st in steps)
+            {
+                int after = st.After == null ? -1 : steps.FindIndex(o => o.File.Equals(st.After, StringComparison.OrdinalIgnoreCase));
+                plan.Add(new PlannedStep(st.File, after < 0 ? -1 : first + after, st.AfterTree));
+            }
+        }
+        return plan;
+    }
+
+    // Programs Vermix can tell have finished. Anything else is opened with its app, and what waits for it starts right after.
+    public static bool CanWaitFor(string file) =>
+        new[] { ".exe", ".msi", ".ps1", ".bat", ".cmd" }.Contains(Path.GetExtension(file).ToLowerInvariant());
 
     // Asks the sandbox window to close; it shows its own "are you sure" before wiping.
     public static void Close()
@@ -113,7 +161,7 @@ public static class Sandbox
             p.CloseMainWindow();
     }
 
-    public static string BuildConfig(Settings s, string dropDir, string toolsDir, IEnumerable<string> autoRun, string? password)
+    public static string BuildConfig(Settings s, string dropDir, string toolsDir, List<PlannedStep> steps, string? password)
     {
         // Read-only: nothing inside the sandbox can write back to the PC.
         static XElement Map(string dir) => new("MappedFolder", new XElement("HostFolder", dir), new XElement("ReadOnly", "true"));
@@ -125,7 +173,7 @@ public static class Sandbox
             new XElement("PrinterRedirection", "Disable"),
             new XElement("MemoryInMB", s.MemoryGb * 1024),
             new XElement("MappedFolders", Map(dropDir), Map(toolsDir)));
-        var script = LogonScript(password, autoRun.ToList());
+        var script = LogonScript(password, steps);
         if (script != null)
             cfg.Add(new XElement("LogonCommand", new XElement("Command",
                 "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand "
@@ -134,12 +182,18 @@ public static class Sandbox
     }
 
     /// <summary>The script run inside the sandbox (as its admin) when it starts, or null if there's nothing to do.</summary>
-    /// <param name="password">Set for standard-user mode: makes the user "Tester", and auto-run files run as Tester.</param>
-    public static string? LogonScript(string? password, List<string> autoRun)
+    /// <param name="password">Set for standard-user mode: makes the user "Tester", and the steps run as Tester.</param>
+    public static string? LogonScript(string? password, List<PlannedStep> steps)
     {
-        if (password == null && autoRun.Count == 0) return null;
+        if (password == null && steps.Count == 0) return null;
         static string Q(string s) => "'" + s.Replace("'", "''") + "'";
-        var sb = new StringBuilder("$d = \"$env:USERPROFILE\\Desktop\\Vermix Drop\"\n$cred = @{}\n");
+        var sb = new StringBuilder("""
+            $d = "$env:USERPROFILE\Desktop\Vermix Drop"
+            $log = 'C:\Users\Public\Vermix start-up log.txt'
+            $ws = 'Normal'
+            $cred = @{}
+
+            """);
         if (password != null)
             // shortcut: Tester gets a copy of the drop folder taken at logon (it can't read the admin's desktop), so files added later need a relaunch.
             sb.Append($$"""
@@ -149,19 +203,69 @@ public static class Sandbox
                 $d = 'C:\Users\Public\Vermix Drop'
                 New-Item -ItemType Directory -Force $d | Out-Null
                 $cred = @{ Credential = New-Object System.Management.Automation.PSCredential('Tester', (ConvertTo-SecureString $p -AsPlainText -Force)) }
+                Start-Process cmd.exe -WorkingDirectory $d @cred -ArgumentList '/k title Vermix - standard user (Tester) & echo You are Tester, a standard user without admin rights. & echo Anything you start from this window runs as Tester. Your dropped files are in this folder.'
 
                 """);
-        foreach (var name in autoRun)
+        if (steps.Count == 0) return sb.ToString();
+        sb.Append("$steps = @(\n");
+        static string B(bool b) => b ? "$true" : "$false";
+        for (int i = 0; i < steps.Count; i++)
         {
-            // cmd's "start" opens any file type (exe, msi, bat, documents) the way double-clicking would, also as another user.
-            var args = name.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase)
-                ? $"@('-ExecutionPolicy', 'Bypass', '-File', \"`\"$d\\\" + {Q(name)} + \"`\"\")"
-                : $"('/c start \"\" \"' + $d + '\\' + {Q(name)} + '\"')";
-            var exe = name.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) ? "powershell.exe" : "cmd.exe";
-            sb.Append($"Start-Process {exe} -ArgumentList {args} -WorkingDirectory $d -WindowStyle Normal @cred\n");
+            var st = steps[i];
+            // Track: something waits for this step and everything it starts, so follow its child processes.
+            bool track = steps.Any(o => o.After == i && o.Tree);
+            sb.Append($"  @{{ File = {Q(st.File)}; After = {st.After}; Tree = {B(st.Tree)}; Track = {B(track)}; Done = $false; AllDone = $false; Failed = $false; Proc = $null; Pids = @{{}} }}\n");
         }
-        if (password != null)
-            sb.Append("Start-Process cmd.exe -WorkingDirectory $d @cred -ArgumentList '/k title Vermix - standard user (Tester) & echo You are Tester, a standard user without admin rights. & echo Anything you start from this window runs as Tester. Your dropped files are in this folder.'\n");
+        sb.Append(")\n");
+        // Starts every step whose step-before has finished, checking once a second, until nothing is left running.
+        sb.Append("""
+            function Log($m) { Add-Content $log "$(Get-Date -Format HH:mm:ss) $m" }
+            function Start-Step($s) {
+                $f = Join-Path $d $s.File
+                switch -regex ([IO.Path]::GetExtension($f)) {
+                    '^\.exe$' { $exe = $f; $a = $null; break }
+                    '^\.msi$' { $exe = 'msiexec.exe'; $a = @('/i', "`"$f`""); break }
+                    '^\.ps1$' { $exe = 'powershell.exe'; $a = @('-ExecutionPolicy', 'Bypass', '-File', "`"$f`""); break }
+                    '^\.(bat|cmd)$' { $exe = 'cmd.exe'; $a = @('/c', "`"$f`""); break }
+                    default { $exe = 'cmd.exe'; $a = @('/c', 'start', '""', "`"$f`"") }
+                }
+                $o = @{ FilePath = $exe; WorkingDirectory = $d; PassThru = $true; WindowStyle = $ws }
+                if ($a) { $o.ArgumentList = $a }
+                $s.Proc = Start-Process @o @cred
+                $s.Pids[$s.Proc.Id] = 1
+                Log "started $($s.File)"
+            }
+            function Test-TreeFinished($s) {
+                # Collects the step's child processes each check, so children outliving their parent are still followed.
+                # shortcut: a grandchild whose parent started and quit between two checks is missed; fine for installers, which wait on their helpers.
+                $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId)
+                do {
+                    $n = $s.Pids.Count
+                    foreach ($x in $all) { if ($s.Pids.ContainsKey([int]$x.ParentProcessId)) { $s.Pids[[int]$x.ProcessId] = 1 } }
+                } while ($s.Pids.Count -ne $n)
+                return -not ($all | Where-Object { $s.Pids.ContainsKey([int]$_.ProcessId) })
+            }
+            while ($true) {
+                $busy = $false
+                foreach ($s in $steps) {
+                    if ($s.AllDone) { continue }
+                    if ($s.Proc) {
+                        $busy = $true
+                        if (-not $s.Done -and $s.Proc.HasExited) { $s.Done = $true; Log "finished $($s.File)" }
+                        if (-not $s.Track) { $s.AllDone = $s.Done }
+                        elseif (Test-TreeFinished $s) { $s.AllDone = $true; Log "finished $($s.File) and everything it started" }
+                        continue
+                    }
+                    $before = if ($s.After -ge 0) { $steps[$s.After] } else { $null }
+                    if ($before -and $before.Failed) { $s.Done = $s.AllDone = $s.Failed = $true; Log "skipped $($s.File) because $($before.File) didn't start"; continue }
+                    if ($before -and -not ($(if ($s.Tree) { $before.AllDone } else { $before.Done }))) { continue }
+                    try { Start-Step $s; $busy = $true } catch { $s.Done = $s.AllDone = $s.Failed = $true; Log "couldn't start $($s.File): $_" }
+                }
+                if (-not $busy) { break }
+                Start-Sleep -Seconds 1
+            }
+
+            """);
         return sb.ToString();
     }
 
@@ -233,7 +337,7 @@ public static class Sandbox
             if (Running || Starting)
                 return "A sandbox is already running, so the file was added to its Vermix Drop folder instead of opened. Only one sandbox can run at a time.";
             var name = Path.GetFileName(path.TrimEnd('\\'));
-            Launch(Settings.Load(), File.Exists(path) ? new[] { name } : null);
+            Launch(Settings.Load(), File.Exists(path) ? name : null);
             return null;
         }
         finally { gate.ReleaseMutex(); }

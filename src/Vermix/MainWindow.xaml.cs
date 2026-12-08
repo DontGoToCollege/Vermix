@@ -11,7 +11,7 @@ public class DropItem
 {
     public string Name { get; init; } = "";
     public bool IsFile { get; init; }
-    public bool AutoRun { get; set; }
+    public string Groups { get; init; } = "";
     public string Label => IsFile ? Name : Name + "  (folder)";
 }
 
@@ -77,24 +77,17 @@ public partial class MainWindow : Window
             foreach (var p in Directory.EnumerateFileSystemEntries(Sandbox.DropDir).Order(StringComparer.OrdinalIgnoreCase))
             {
                 var name = Path.GetFileName(p);
-                bool isFile = File.Exists(p);
-                items.Add(new DropItem { Name = name, IsFile = isFile, AutoRun = isFile && settings.AutoRun.Contains(name, StringComparer.OrdinalIgnoreCase) });
+                var groups = settings.Groups.Where(g => g.Steps.Any(st => st.File.Equals(name, StringComparison.OrdinalIgnoreCase))).Select(g => g.Enabled ? g.Name : g.Name + " (off)");
+                items.Add(new DropItem { Name = name, IsFile = File.Exists(p), Groups = string.Join(", ", groups) });
             }
         Files.ItemsSource = items;
         EmptyHint.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        // Forget ticks for files that are gone.
-        int before = settings.AutoRun.Count;
-        settings.AutoRun.RemoveAll(n => !items.Any(i => i.AutoRun && i.Name.Equals(n, StringComparison.OrdinalIgnoreCase)));
-        if (settings.AutoRun.Count != before) settings.Save();
     }
 
-    void OnAutoRunChanged(object sender, RoutedEventArgs e)
+    void OnRunAtStart(object sender, RoutedEventArgs e)
     {
-        if (sender is not CheckBox { DataContext: DropItem item } box) return;
-        item.AutoRun = box.IsChecked == true;
-        settings.AutoRun.RemoveAll(n => n.Equals(item.Name, StringComparison.OrdinalIgnoreCase));
-        if (item.AutoRun) settings.AutoRun.Add(item.Name);
-        settings.Save();
+        new GroupsWindow(settings) { Owner = this }.ShowDialog();
+        RefreshFiles();
     }
 
     void OnOptionChanged(object sender, RoutedEventArgs e)

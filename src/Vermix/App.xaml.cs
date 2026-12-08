@@ -17,9 +17,9 @@ public partial class App : Application
             Shutdown(0);
             return;
         }
-        var w = new MainWindow();
-        // --smoke <png>: opens off-screen without taking focus, renders itself to a picture and exits.
-        if (e.Args.Length == 2 && e.Args[0] == "--smoke")
+        // --smoke <png> (or --smoke-groups <png> for the Run at start window): opens off-screen without taking focus, renders itself to a picture and exits.
+        Window w = e.Args.FirstOrDefault() == "--smoke-groups" ? new GroupsWindow(Settings.Load()) : new MainWindow();
+        if (e.Args.Length == 2 && e.Args[0].StartsWith("--smoke"))
         {
             w.ShowActivated = false;
             w.WindowStartupLocation = WindowStartupLocation.Manual;
